@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#F4F6F8" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0E1419" media="(prefers-color-scheme: dark)">
+<script>/* theme-color follows a manual light/dark switch (data-theme) */(function(){var C={light:'#F4F6F8',dark:'#0E1419'},r=document.documentElement;function s(){var t=r.getAttribute('data-theme');document.querySelectorAll('meta[name="theme-color"]').forEach(function(m){m.content=C[t]||(/dark/.test(m.media)?C.dark:C.light)})}s();new MutationObserver(s).observe(r,{attributes:true,attributeFilter:['data-theme']})})();</script>
+<meta name="robots" content="noindex,nofollow">
+<title>我的城市 · Faro 的旅行</title>
+<script>try{const t=localStorage.getItem("theme");if(t)document.documentElement.dataset.theme=t}catch(e){}</script>
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Manrope:wght@600;700;800&display=swap">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<link rel="stylesheet" href="ui.css">
+<link rel="stylesheet" href="fav/add.css">
+<script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+<style>
+/* city.html — 我的城市 (打卡). Phone: district map on top, draggable panel below; desktop: 420px column + full-height map. */
+html,body{height:100%}
+body.ct{overflow:hidden}
+#map{position:fixed;left:0;right:0;top:0;height:calc(100dvh - var(--peek,46dvh) + 24px);z-index:0}
+.ct-top{position:fixed;left:12px;right:12px;top:calc(10px + var(--safe-t));z-index:700;display:flex;gap:8px;align-items:center;pointer-events:none}
+.ct-top>*{pointer-events:auto}
+.ct-back{width:44px;height:44px;border-radius:12px;background:var(--surface);box-shadow:var(--shadow-2);display:grid;place-items:center;color:var(--ink)}
+.ct-switch{display:flex;background:var(--surface);box-shadow:var(--shadow-2);border-radius:12px;padding:3px}
+.ct-switch a{min-height:38px;display:grid;place-items:center;padding:0 14px;border-radius:9px;font-weight:700;color:var(--ink-2)}
+.ct-switch a[aria-current]{background:var(--ink);color:var(--bg)}
+.ct-auth{margin-left:auto}
+.ct-side{position:fixed;left:0;right:0;bottom:0;z-index:800;height:var(--peek,46dvh);max-height:calc(100dvh - 60px - var(--safe-t));background:var(--bg);border-radius:var(--r-l) var(--r-l) 0 0;
+  box-shadow:var(--shadow-2);display:flex;flex-direction:column;transition:height .32s cubic-bezier(.2,.8,.2,1)}
+.ct-side.drag{transition:none}
+.g-handle{flex-shrink:0;height:28px;border:0;background:none;display:grid;place-items:center;cursor:grab;touch-action:none}
+.g-handle span{width:44px;height:5px;border-radius:3px;background:var(--line)}
+.ct-scroll{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:0 16px calc(32px + var(--safe-b))}
+.ct-h1{font-size:24px;font-weight:800;margin:2px 0 4px}
+.ct-note{font-size:13px;color:var(--ink-2);background:var(--surface-2);border-radius:10px;padding:8px 10px;margin:6px 0}
+.nums{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin:10px 0 4px}
+.nums div{background:var(--surface);border-radius:14px;padding:10px;box-shadow:var(--shadow-1)}
+.nums b{display:block;font:800 24px/1.1 var(--font-num)}
+.nums small{font-size:12px;color:var(--ink-2)}
+.nums b small{font:700 13px var(--font-num);color:var(--ink-2)}
+.sec2{margin:18px 0 8px;font-size:17px;font-weight:800;display:flex;align-items:center;gap:8px;justify-content:space-between}
+.bars{display:grid;gap:8px}
+.bar{display:grid;grid-template-columns:72px minmax(0,1fr) 28px;align-items:center;gap:8px;font-size:14px}
+.bar i{display:block;height:10px;border-radius:5px;background:var(--c,var(--accent))}
+.bar .track{background:var(--surface-2);border-radius:5px}
+.bar b{font:700 13px var(--font-num);text-align:right}
+.rank{display:grid;gap:2px;margin:0;padding:0;list-style:none;counter-reset:r}
+.rank li{display:grid;grid-template-columns:22px 32px minmax(0,1fr) auto;gap:10px;align-items:center;padding:8px 4px;border-radius:12px;cursor:pointer;counter-increment:r}
+.rank li:hover{background:var(--surface)}
+.rank li::before{content:counter(r);font:800 13px var(--font-num);color:var(--ink-2);text-align:center}
+.rank .emo{width:32px;height:32px;border-radius:10px;display:grid;place-items:center;color:#fff;background:var(--c)}
+.rank .emo svg.lucide{width:16px;height:16px}
+.rank b{display:block;font-size:15px;line-height:1.3}
+.rank small{font-size:12px;color:var(--ink-2)}
+.rank .v{font:800 14px var(--font-num);white-space:nowrap}
+.rank .v.star{color:var(--star)}
+.tl{display:flex;align-items:flex-end;gap:4px;height:96px;padding:6px 0 0;overflow-x:auto;scrollbar-width:none}
+.tl button{flex:1 0 22px;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;gap:4px;height:100%;border:0;background:none;padding:0;cursor:pointer;color:var(--ink-2);font:600 10px var(--font-num)}
+.tl button i{display:block;width:100%;max-width:26px;border-radius:5px 5px 2px 2px;background:var(--accent);min-height:3px}
+.tl button.zero i{background:var(--line)}
+.tl button.on{color:var(--ink)} .tl button.on i{background:var(--coral)}
+.grey{display:flex;flex-wrap:wrap;gap:6px}
+.grey button{min-height:34px;border:0;border-radius:999px;padding:0 12px;background:var(--surface-2);color:var(--ink);font-size:14px;cursor:pointer}
+.grey button small{color:var(--accent);font-weight:700;margin-left:4px}
+.d-back{margin:4px 0 6px}
+.d-list .item{display:grid;grid-template-columns:32px minmax(0,1fr) auto;gap:10px;padding:8px 4px;align-items:center}
+.lbl{background:none!important;border:0!important;box-shadow:none!important;padding:0!important;font:700 11px/1.2 var(--font-sans,inherit);color:var(--ink);text-align:center;
+  text-shadow:0 0 3px var(--bg),0 0 3px var(--bg),0 0 3px var(--bg);white-space:nowrap}
+.lbl small{display:block;font-weight:500;font-size:10px;color:var(--ink-2)}
+.leaflet-tooltip.lbl::before{display:none}
+.mk.sm{width:24px;height:24px;border-width:2px} .mk.sm svg.lucide{width:12px;height:12px}
+@media (min-width:768px){
+  body.ct{display:grid;grid-template-columns:420px minmax(0,1fr);height:100dvh}
+  #map{position:relative;grid-column:2;height:100dvh}
+  .ct-top{position:absolute;left:16px;right:auto;top:16px;width:388px;z-index:900}
+  .ct-side{position:relative;grid-column:1;grid-row:1;height:100dvh;max-height:none;border-radius:0;box-shadow:none;border-right:1px solid var(--line);padding-top:72px}
+  .g-handle{display:none}
+  .ct-back,.ct-switch{box-shadow:none;background:var(--surface-2)}
+}
+</style>
+</head>
+<body class="ct">
+<div id="map" role="region" aria-label="区地图"></div>
+<header class="ct-top">
+  <a class="ct-back" href="favorites.html" aria-label="返回收藏"><i data-lucide="chevron-left"></i></a>
+  <nav class="ct-switch" aria-label="城市"><a href="city.html?c=seoul" data-c="seoul">首尔</a><a href="city.html?c=chengdu" data-c="chengdu">成都</a></nav>
+  <div class="ct-auth" id="auth"></div>
+</header>
+<aside class="ct-side" id="side" aria-label="打卡统计">
+  <button class="g-handle" id="handle" aria-label="展开或收起"><span></span></button>
+  <div class="ct-scroll" id="scroll"><div id="panel"><div class="sk" style="height:120px;margin:12px 0"></div></div></div>
+</aside>
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="fav/districts.js"></script>
+<script src="fav/city.js"></script>
+</body>
+</html>

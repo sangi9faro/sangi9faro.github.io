@@ -214,14 +214,17 @@
       const sb = card.querySelector('[data-save]'); sb.disabled = true;
       try {
         if (mode === 'update' && dup) {
+          const v = Array.isArray(dup.visits) ? dup.visits : (dup.visitedAt ? [dup.visitedAt] : []);
           await C.db().collection('favorites').doc(dup.id).update({ status: st.status, rating: st.status === 'want' ? (dup.rating || 0) : st.rating,
+            ...(st.status === 'been' && !v.includes(C.today()) ? { visits: [...v, C.today()].sort().slice(-100) } : {}),
             ...(st.status === 'been' && !dup.visitedAt ? { visitedAt: C.today() } : {}), updatedAt: now });
         } else {
-          const cc = (p.country || '').toUpperCase();
+          const cc = (p.country || '').toUpperCase(), dist = await FavDistricts.districtFor(city, st.loc[0], st.loc[1]);
+          const home = !!FavDistricts.slugOf(city);   // 首尔 / 成都: everyday places stay private by default
           await C.db().collection('favorites').add({ name: name.slice(0, 60), category: st.cat, lat: st.loc[0], lng: st.loc[1], rating: st.status === 'want' ? 0 : st.rating,
             note: f('note').slice(0, 500), city: city.slice(0, 30), country: (COUNTRY[cc] || '').slice(0, 30), tripId: null, visitedAt: st.status === 'been' ? C.today() : null,
-            price: 0, tags, link: '', private: false, at: now, updatedAt: now, status: st.status, nameLocal: (p.name || '').slice(0, 60), address: (p.address || '').slice(0, 200),
-            district: (p.district || '').slice(0, 30), cuisine: (p.cuisine || '').slice(0, 20), source: p.source || 'other', countryCode: cc.slice(0, 2) });
+            price: 0, tags, link: '', private: home, at: now, updatedAt: now, status: st.status, ...(st.status === 'been' ? { visits: [C.today()] } : {}), nameLocal: (p.name || '').slice(0, 60), address: (p.address || '').slice(0, 200),
+            district: (dist || p.district || '').slice(0, 30), cuisine: (p.cuisine || '').slice(0, 20), source: p.source || 'other', countryCode: cc.slice(0, 2) });
         }
         C.toast(st.status === 'want' ? '已加到想去' : '已收藏'); m.remove(); card.classList.add('saved'); setTimeout(() => card.remove(), 400);
       } catch (er) { sb.disabled = false; C.toast(C.errMsg(er)); }

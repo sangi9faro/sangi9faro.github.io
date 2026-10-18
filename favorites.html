@@ -54,6 +54,11 @@ body.fv{overflow:hidden}
 .seg button{min-height:34px;border:0;background:none;border-radius:9px;padding:0 12px;font-size:14px;font-weight:600;color:var(--ink-2);cursor:pointer}
 .seg button.on{background:var(--surface);color:var(--ink);box-shadow:var(--shadow-1)}
 .city-chip{min-height:34px;font-size:14px}
+.cc-row{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:2px 0 10px}
+.cc-row:empty{display:none}
+.cc{display:grid;gap:2px;padding:10px 12px;border-radius:14px;background:var(--surface);box-shadow:var(--shadow-1);color:var(--ink)}
+.cc b{font-size:15px;display:flex;align-items:center;gap:6px} .cc span{font-size:12px;color:var(--ink-2)}
+.own .again{color:var(--accent)}
 .filters select,.filters input{min-height:40px;background:var(--surface-2);border:1px solid transparent;border-radius:12px;padding:0 12px;min-width:0;font-size:15px}
 .filters input{flex:1 1 160px}
 .status{font-size:13px;color:var(--ink-2)}
@@ -130,6 +135,7 @@ body.fv{overflow:hidden}
 <aside class="fv-side" id="side" aria-label="收藏列表">
   <button class="g-handle" id="handle" aria-label="展开或收起列表"><span></span></button>
   <div class="fv-scroll" id="sideScroll">
+    <div class="cc-row" id="cityCards"></div>
     <div class="filters" id="filters">
       <div class="chips" id="citySeg" role="group" aria-label="城市"></div>
       <div class="frow">
@@ -159,6 +165,7 @@ body.fv{overflow:hidden}
 
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <script src="https://unpkg.com/leaflet.markercluster@1.5.3/dist/leaflet.markercluster.js"></script>
+<script src="fav/districts.js"></script>
 <script src="fav/add.js"></script>
 <script>
 // Replace with your Google account uid (shown under 设置 after signing in), and the same value in firestore.rules
@@ -198,8 +205,10 @@ function popupHtml(f) {
     ${f.note ? `<p>${esc(f.note)}</p>` : ''}${f.nameLocal && f.nameLocal !== f.name ? `<div class="m">${esc(f.nameLocal)}</div>` : ''}${f.address ? `<div class="m">${esc(f.address)}</div>` : ''}<div class="m">${esc([f.city, f.district, f.country].filter(Boolean).join(' · '))}${f.visitedAt ? ' · ' + esc(f.visitedAt) : ''} · ${n}</div>
     ${f.tags && f.tags.length ? `<div class="tags">${f.tags.map(t => `<span>${esc(t)}</span>`).join('')}</div>` : ''}
     <div class="acts"><a class="btn btn-sm btn-primary" href="https://www.google.com/maps/search/?api=1&query=${+f.lat},${+f.lng}" target="_blank" rel="noopener">${ic('navigation', 'i18')}导航</a>${link ? `<a class="btn btn-sm" href="${esc(link)}" target="_blank" rel="noopener noreferrer">${ic('link', 'i18')}链接</a>` : ''}</div>
-    ${owner ? `<div class="own"><button data-edit="${esc(f.id)}">改</button><button class="del" data-del="${esc(f.id)}">删</button></div>` : ''}</div>`;
+    ${owner ? ownBtns(f) : ''}</div>`;
 }
+const visitsOf = f => Array.isArray(f.visits) && f.visits.length ? f.visits : (f.visitedAt ? [f.visitedAt] : []);
+const ownBtns = f => `<div class="own">${stOf(f) === 'been' ? `<button class="again" data-again="${esc(f.id)}">今天又来了${visitsOf(f).length > 1 ? ` · ${visitsOf(f).length} 次` : ''}</button>` : ''}<button data-edit="${esc(f.id)}">改</button><button class="del" data-del="${esc(f.id)}">删</button></div>`;
 map.on('popupopen', e => { bindOwn(e.popup.getElement()); icons(e.popup.getElement()); });
 
 /* ---------- filters ---------- */
@@ -228,7 +237,7 @@ function render() {
   const been = favs.filter(f => stOf(f) === 'been' && f.rating > 0), want = favs.length - favs.filter(f => stOf(f) === 'been').length;
   const avg = been.length ? (been.reduce((s, f) => s + f.rating, 0) / been.length).toFixed(1) : '–';
   $('#stats').textContent = `${favs.length} 个地方${want ? `（想去 ${want}）` : ''} · 平均 ${avg}★ · ${new Set(favs.map(f => f.city).filter(Boolean)).size} 个城市`;
-  drawCities();
+  drawCities(); drawCityCards();
   cluster.clearLayers(); for (const k in markers) delete markers[k];
   list.forEach(f => { const m = L.marker([f.lat, f.lng], { icon: pinIcon(f) }).bindPopup(() => popupHtml(f), { maxWidth: 260 }); markers[f.id] = m; cluster.addLayer(m); });
   if (list.length && !fitted) { map.fitBounds(list.map(f => [f.lat, f.lng]), { padding: [30, 30], maxZoom: 15 }); fitted = true; }
@@ -236,7 +245,7 @@ function render() {
     return `<div class="item" data-id="${esc(f.id)}" tabindex="0"><span class="emo" style="--c:${c}">${ic(i)}</span>
       <div><b>${esc(f.name)}${f.private ? ' ' + ic('lock', 'i18') : ''}</b><div class="m">${esc([f.city, f.visitedAt, price(f.price), f.tripId ? tripName(f.tripId) : ''].filter(Boolean).join(' · '))}</div>
         ${f.note ? `<div class="n">${esc(f.note)}</div>` : ''}${f.tags && f.tags.length ? `<div class="tags">${f.tags.map(t => `<span>${esc(t)}</span>`).join('')}</div>` : ''}
-        ${owner ? `<div class="own"><button data-edit="${esc(f.id)}">改</button><button class="del" data-del="${esc(f.id)}">删</button></div>` : ''}</div>
+        ${owner ? ownBtns(f) : ''}</div>
       <span class="r${stOf(f) === 'want' ? ' want' : ''}">${stOf(f) === 'want' ? '想去' : f.rating + '★'}</span></div>`; }).join('')
     : `<div class="empty">${ic(favs.length ? 'search-x' : 'heart')}${favs.length ? '没有符合筛选的收藏。' : '还没有收藏。登录后点右下角的＋添加第一个地方。'}${favs.length ? '' : (owner ? '<button class="btn btn-primary" onclick="openForm(null)">添加第一个地方</button>' : (auth ? '<button class="btn" onclick="signIn()">登录</button>' : ''))}</div>`;
   icons($('#list')); icons($('#map'));
@@ -249,6 +258,19 @@ function drawCities() {
   const ds = [...new Set(favs.filter(f => f.city === F.city && f.district).map(f => f.district))].sort();
   $('#distSel').hidden = !F.city || !ds.length;
   $('#distSel').innerHTML = `<option value="">全部区</option>` + ds.map(d => `<option ${d === F.dist ? 'selected' : ''}>${esc(d)}</option>`).join('');
+}
+// 我的城市: 首尔 / 成都 cards → city.html (district counts use the local boundary files)
+let ccTimer = 0;
+function drawCityCards() {
+  clearTimeout(ccTimer); ccTimer = setTimeout(async () => {
+    const out = [];
+    for (const [slug, c] of Object.entries(FavDistricts.CITIES)) {
+      const here = favs.filter(f => f.city === c.zh && stOf(f) === 'been'); let geo = null; try { geo = await FavDistricts.load(slug); } catch (e) {}
+      const ds = new Set(here.map(f => f.district || (geo && (FavDistricts.locate(geo, f.lat, f.lng) || {}).properties || {}).name).filter(Boolean));
+      out.push(`<a class="cc" href="city.html?c=${slug}"><b>${ic('map', 'i18')}${c.zh} · 打卡</b><span>已打卡 ${ds.size}${geo ? ' / ' + geo.features.length : ''} 个区 · ${here.length} 个地方</span></a>`);
+    }
+    $('#cityCards').innerHTML = out.join(''); icons($('#cityCards'));
+  }, 200);
 }
 // first visit: the city I am in (nearest of 首尔 / 成都 / my saved cities, within 80 km); no permission → 全部
 const HOME = { 首尔: [37.5665, 126.978], 成都: [30.5728, 104.0668] };
@@ -281,7 +303,11 @@ let armed = null;
 function bindOwn(root) {
   if (!root || root.dataset.bound) return; root.dataset.bound = '1';
   root.addEventListener('click', async e => {
-    const ed = e.target.closest('[data-edit]'), del = e.target.closest('[data-del]');
+    const ed = e.target.closest('[data-edit]'), del = e.target.closest('[data-del]'), ag = e.target.closest('[data-again]');
+    if (ag) { e.stopPropagation(); const f = favs.find(x => x.id === ag.dataset.again), t = todayStr(); if (!f) return;
+      const v = visitsOf(f); if (v.includes(t)) return toast('今天已经记过了');
+      try { await db.collection('favorites').doc(f.id).update({ visits: [...v, t].sort().slice(-100), updatedAt: Date.now() }); toast(`记上了，第 ${v.length + 1} 次`); } catch (err) { toast(errMsg(err)); }
+      return; }
     if (ed) { e.stopPropagation(); map.closePopup(); openForm(favs.find(f => f.id === ed.dataset.edit)); }
     if (del) { e.stopPropagation(); const id = del.dataset.del;
       if (armed !== id) { armed = id; del.textContent = '确认删除？'; del.classList.add('armed');
@@ -369,6 +395,8 @@ async function save() {
     status: form.status === 'want' ? 'want' : 'been', source: form.source || 'manual' };
   if (doc.status === 'want' && !form.ratingTouched) doc.rating = form.id ? (form.rating || 0) : 0;
   for (const k of ['nameLocal', 'address', 'district', 'cuisine', 'countryCode']) if (form[k]) doc[k] = form[k];   // fields from 截图识别 survive an edit
+  const dist = await FavDistricts.districtFor(doc.city, doc.lat, doc.lng); if (dist) doc.district = dist;
+  if (form.visits) doc.visits = form.visits;
   const btn = $('#fSave'); btn.disabled = true;
   const ref = form.id ? db.collection('favorites').doc(form.id) : db.collection('favorites').doc();
   // with offline cache the write is queued locally and resolves once the server confirms
