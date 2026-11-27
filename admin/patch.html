@@ -62,11 +62,14 @@ const PATCHES = [
       { task: 'bus1231', icon: 'bus', title: '胡志明 → 芽庄 卧铺大巴（已订）', when: '12/31 05:00 → 12:00', day: 3,
         note: 'Nhật Dương - Bình Minh 豪华卧铺，4 人，座位 3A、4A、3B、4B。上车：Saigon Office（99 Nguyen Cu Trinh，第一郡）；下车：芽庄 Thich Quang Duc Office（45-26 Thich Quang Duc，Phuoc Hai）。付款后不能退。' },
       { task: 'bus0103', icon: 'bus', title: '金兰 → 胡志明 卧铺大巴（已订）', when: '1/3 09:54 → 15:40', day: 6,
-        note: 'Nhật Dương - Bình Minh 豪华卧铺，2 人，座位 3A、3B。上车：Cam Hải 路口（18 Truong Chinh，Cam Lam）；下车：Saigon Office（99 Nguyen Cu Trinh）。1/2 11:00 前可以免费取消。' },
+        note: 'Nhật Dương - Bình Minh 豪华卧铺，2 个双人间（3A、3B），4 个人一起回。上车：Cam Hải 路口（18 Truong Chinh，Cam Lam）；下车：Saigon Office（99 Nguyen Cu Trinh）。Fusion 早上退房再去上车点。1/2 11:00 前可以免费取消。' },
     ],
-    group: [{ k: 'bus0103', label: '1/3 金兰 → 胡志明大巴票（2 人）' }],
+    group: [{ k: 'bus0103', label: '1/3 金兰 → 胡志明大巴票（双人间 ×2）' }],
+    // 4 people now ride the 1/3 bus back, so the 1/3 domestic flight and the "bus arrives too late" notice go away
+    remove: { transport: ['cxr0103'], group: ['cxr0103'], guideNotes: ['1/3 国内线'], notices: /金兰湾坐大巴/ },
     done: ['bus1231', 'bus0103'],
-    guideNotes: [{ title: '12/31 大巴票', text: '已订：05:00 从 Saigon Office（99 Nguyen Cu Trinh）发车，12:00 到芽庄。付款后不能退，提前到上车点。' }],
+    guideNotes: [{ title: '12/31 大巴票', text: '已订：05:00 从 Saigon Office（99 Nguyen Cu Trinh）发车，12:00 到芽庄。付款后不能退，提前到上车点。' },
+      { title: '1/3 回胡志明', text: '已订大巴：09:54 Cam Hải 路口上车，15:40 到胡志明，赶得上 {m3} 21:45、{m4} 1/4 00:10 的航班。Fusion 早上退房。' }],
   },
 ];
 
@@ -94,12 +97,14 @@ async function plan(p) {
   const [s, g] = await Promise.all([ref.get(), gRef.get()]);
   const info = s.exists ? s.data() : {}, items = (g.exists && g.data().items) || {};
   const upd = {};
-  if (p.transport) upd.transport = merge(info.transport, p.transport, 'task');
-  if (p.group) upd.group = merge(info.group, p.group.filter(a => !(info.group || []).some(x => x.k === a.k)), 'k');
-  if (p.guideNotes) upd.guideNotes = merge(info.guideNotes, p.guideNotes, 'title');
+  const rm = p.remove || {}, drop = (list, keys, key) => (list || []).filter(x => !(keys || []).includes(x[key]));
+  upd.transport = drop(merge(info.transport, p.transport || [], 'task'), rm.transport, 'task');
+  upd.group = drop(merge(info.group, (p.group || []).filter(a => !(info.group || []).some(x => x.k === a.k)), 'k'), rm.group, 'k');
+  upd.guideNotes = drop(merge(info.guideNotes, p.guideNotes || [], 'title'), rm.guideNotes, 'title');
+  upd.notices = (info.notices || []).filter(n => !(rm.notices && rm.notices.test(n.text || '')));
   const ticks = (p.done || []).filter(k => !(items[k] || {}).done);
-  const applied = JSON.stringify(upd.transport) === JSON.stringify(info.transport || []) && JSON.stringify(upd.guideNotes) === JSON.stringify(info.guideNotes || []) && !ticks.length
-    && (!p.group || p.group.every(a => (info.group || []).some(x => x.k === a.k)));
+  const same = k => JSON.stringify(upd[k]) === JSON.stringify(info[k] || []);
+  const applied = ['transport', 'group', 'guideNotes', 'notices'].every(same) && !ticks.length;
   return { ref, gRef, info, items, upd, ticks, applied };
 }
 
@@ -113,6 +118,7 @@ async function render() {
       ${(p.transport || []).map(t => `<div class="item"><b>${esc(t.title)}</b><span class="muted">${esc(t.when)} · D${t.day}</span><span>${esc(t.note)}</span></div>`).join('')}
       ${(p.guideNotes || []).map(n => `<div class="item"><b>攻略提示 · ${esc(n.title)}</b><span>${esc(n.text)}</span></div>`).join('')}
       ${(p.done || []).length ? `<p class="sub">准备清单里勾上：${(p.done).map(esc).join('、')}</p>` : ''}
+      ${p.remove ? `<p class="sub">删掉：${[...(p.remove.transport || []).map(k => '交通 ' + k), ...(p.remove.group || []).map(k => '清单 ' + k), ...(p.remove.guideNotes || []).map(t => '提示「' + t + '」'), ...(pl.info.notices || []).filter(n => p.remove.notices && p.remove.notices.test(n.text || '')).map(n => '顶部提示「' + n.text + '」')].map(esc).join('、')}</p>` : ''}
       <div class="row"><button class="btn btn-primary" data-run="${esc(p.id)}" ${pl.applied ? 'disabled' : ''}><i data-lucide="check" class="i18"></i>写入</button></div>`;
     icons();
     const btn = sec.querySelector('[data-run]');
