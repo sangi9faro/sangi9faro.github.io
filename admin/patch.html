@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex,nofollow">
+<meta name="theme-color" content="#F4F6F8" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0E1419" media="(prefers-color-scheme: dark)">
+<title>更新旅行数据</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Manrope:wght@600;700;800&display=swap">
+<link rel="stylesheet" href="../ui.css">
+<script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+<style>
+/* admin/patch.html — owner tool: apply a small, reviewed change to trips/{id}/info/static (+ checklist/group).
+   Each change is listed in PATCHES below; the page shows what it will write and only writes after a tap. */
+.mg{max-width:880px;margin:0 auto;padding:calc(20px + var(--safe-t)) 16px calc(40px + var(--safe-b));display:grid;gap:14px}
+.mg h1{display:flex;align-items:center;gap:8px;font-size:22px}
+.card{padding:16px;display:grid;gap:10px}
+.card h2{font-size:17px;display:flex;align-items:center;gap:8px} .card h2 svg{color:var(--accent)}
+.sub{margin:0;color:var(--ink-2);font-size:13px}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.who{font-weight:700}
+.item{padding:10px 12px;border-radius:12px;background:var(--surface-2);display:grid;gap:4px;font-size:14px}
+.item b{font-size:15px} .item .muted{color:var(--ink-2);font-size:13px}
+.tag{justify-self:start}
+.done{color:var(--good);font-weight:700}
+.log{max-height:220px;overflow:auto;margin:0;padding:10px 12px;border-radius:12px;background:var(--surface-2);font:12px/1.6 var(--font-num);white-space:pre-wrap}
+</style>
+</head>
+<body>
+<main class="mg">
+  <h1><i data-lucide="file-pen-line"></i>更新旅行数据</h1>
+  <p class="sub">把下面列出的改动写进数据库。写入前会先读出现在的数据；同一项可以重复执行，不会重复添加。</p>
+
+  <section class="card">
+    <h2><i data-lucide="user-round-check"></i>登录</h2>
+    <p class="sub" id="authState">正在连接…</p>
+    <div class="row"><button class="btn btn-primary" id="loginGoogle" hidden><i data-lucide="log-in" class="i18"></i>用 Google 登录</button></div>
+  </section>
+
+  <div id="patches"></div>
+  <pre class="log" id="log" hidden></pre>
+</main>
+
+<script>
+const OWNER = 'X8BxRGYdemf6Wwb9MtQcLAxpy5q2';
+const $ = s => document.querySelector(s);
+const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const icons = () => { try { lucide.createIcons({ attrs: { 'stroke-width': 1.75 } }); } catch (e) {} };
+const log = m => { const el = $('#log'); el.hidden = false; el.textContent += m + '\n'; el.scrollTop = el.scrollHeight; };
+function loadScript(src) { return new Promise((res, rej) => { const el = document.createElement('script'); el.src = src; el.async = false; el.onload = res; el.onerror = () => rej(new Error(src)); document.head.appendChild(el); }); }
+
+/* ---------- the changes ----------
+   transport: entries replaced by task key (added if missing)
+   group:     集体要办的 items added if missing; done: marks them ticked in checklist/group
+   guideNotes: replaced by title (added if missing) */
+const PATCHES = [
+  {
+    id: 'vn-bus-2026-11-28', trip: 'vietnam-2026', title: '越南：两段卧铺大巴已订',
+    transport: [
+      { task: 'bus1231', icon: 'bus', title: '胡志明 → 芽庄 卧铺大巴（已订）', when: '12/31 05:00 → 12:00', day: 3,
+        note: 'Nhật Dương - Bình Minh 豪华卧铺，4 人，座位 3A、4A、3B、4B。上车：Saigon Office（99 Nguyen Cu Trinh，第一郡）；下车：芽庄 Thich Quang Duc Office（45-26 Thich Quang Duc，Phuoc Hai）。付款后不能退。' },
+      { task: 'bus0103', icon: 'bus', title: '金兰 → 胡志明 卧铺大巴（已订）', when: '1/3 09:54 → 15:40', day: 6,
+        note: 'Nhật Dương - Bình Minh 豪华卧铺，2 人，座位 3A、3B。上车：Cam Hải 路口（18 Truong Chinh，Cam Lam）；下车：Saigon Office（99 Nguyen Cu Trinh）。1/2 11:00 前可以免费取消。' },
+    ],
+    group: [{ k: 'bus0103', label: '1/3 金兰 → 胡志明大巴票（2 人）' }],
+    done: ['bus1231', 'bus0103'],
+    guideNotes: [{ title: '12/31 大巴票', text: '已订：05:00 从 Saigon Office（99 Nguyen Cu Trinh）发车，12:00 到芽庄。付款后不能退，提前到上车点。' }],
+  },
+];
+
+let db, auth;
+(async function start() {
+  const SDK = 'https://www.gstatic.com/firebasejs/10.12.2/';
+  try { for (const s of [SDK + 'firebase-app-compat.js', SDK + 'firebase-auth-compat.js', SDK + 'firebase-firestore-compat.js', '../firebase-config.js']) await loadScript(s); }
+  catch (e) { $('#authState').textContent = '载入失败：' + e.message; return; }
+  firebase.initializeApp(window.FIREBASE_CONFIG);
+  auth = firebase.auth(); db = firebase.firestore();
+  auth.onAuthStateChanged(u => {
+    const owner = u && u.uid === OWNER;
+    $('#authState').innerHTML = !u ? '还没登录。' : owner ? `已登录：<span class="who">${esc(u.email || u.uid)}</span>（旅行主人）` : `当前账号不是旅行主人（${esc(u.email || u.uid)}），不能写入。`;
+    $('#loginGoogle').hidden = !!owner; icons();
+    if (owner) render(); else $('#patches').innerHTML = '';
+  });
+  $('#loginGoogle').onclick = () => auth.signInWithPopup(new firebase.auth.GoogleAuthProvider()).catch(e => log('登录失败：' + e.message));
+  icons();
+})();
+
+const merge = (list, add, key) => { const out = (list || []).slice(); add.forEach(a => { const i = out.findIndex(x => x[key] === a[key]); i < 0 ? out.push(a) : (out[i] = a); }); return out; };
+
+async function plan(p) {
+  const ref = db.doc(`trips/${p.trip}/info/static`), gRef = db.doc(`trips/${p.trip}/checklist/group`);
+  const [s, g] = await Promise.all([ref.get(), gRef.get()]);
+  const info = s.exists ? s.data() : {}, items = (g.exists && g.data().items) || {};
+  const upd = {};
+  if (p.transport) upd.transport = merge(info.transport, p.transport, 'task');
+  if (p.group) upd.group = merge(info.group, p.group.filter(a => !(info.group || []).some(x => x.k === a.k)), 'k');
+  if (p.guideNotes) upd.guideNotes = merge(info.guideNotes, p.guideNotes, 'title');
+  const ticks = (p.done || []).filter(k => !(items[k] || {}).done);
+  const applied = JSON.stringify(upd.transport) === JSON.stringify(info.transport || []) && JSON.stringify(upd.guideNotes) === JSON.stringify(info.guideNotes || []) && !ticks.length
+    && (!p.group || p.group.every(a => (info.group || []).some(x => x.k === a.k)));
+  return { ref, gRef, info, items, upd, ticks, applied };
+}
+
+async function render() {
+  const box = $('#patches'); box.innerHTML = '';
+  for (const p of PATCHES) {
+    const sec = document.createElement('section'); sec.className = 'card'; box.appendChild(sec);
+    let pl; try { pl = await plan(p); } catch (e) { sec.innerHTML = `<h2>${esc(p.title)}</h2><p class="sub">读取失败：${esc(e.code || e.message)}</p>`; continue; }
+    sec.innerHTML = `<h2><i data-lucide="bus"></i>${esc(p.title)}</h2>
+      <p class="sub">旅行 <code>${esc(p.trip)}</code> · ${pl.applied ? '<span class="done">已经写入过了</span>' : '还没写入'}</p>
+      ${(p.transport || []).map(t => `<div class="item"><b>${esc(t.title)}</b><span class="muted">${esc(t.when)} · D${t.day}</span><span>${esc(t.note)}</span></div>`).join('')}
+      ${(p.guideNotes || []).map(n => `<div class="item"><b>攻略提示 · ${esc(n.title)}</b><span>${esc(n.text)}</span></div>`).join('')}
+      ${(p.done || []).length ? `<p class="sub">准备清单里勾上：${(p.done).map(esc).join('、')}</p>` : ''}
+      <div class="row"><button class="btn btn-primary" data-run="${esc(p.id)}" ${pl.applied ? 'disabled' : ''}><i data-lucide="check" class="i18"></i>写入</button></div>`;
+    icons();
+    const btn = sec.querySelector('[data-run]');
+    btn.onclick = async () => {
+      btn.disabled = true;
+      try {
+        const now = await plan(p);   // read again right before writing
+        const b = db.batch();
+        b.set(now.ref, { ...now.upd, at: Date.now() }, { merge: true });
+        if (now.ticks.length) b.set(now.gRef, { items: Object.fromEntries(now.ticks.map(k => [k, { done: true, owner: (now.items[k] || {}).owner || '' }])), at: Date.now() }, { merge: true });
+        await b.commit();
+        log(`${p.title}：已写入`); render();
+      } catch (e) { log(`${p.title}：写入失败 ${e.code || ''} ${e.message}`); btn.disabled = false; }
+    };
+  }
+}
+</script>
+</body>
+</html>
