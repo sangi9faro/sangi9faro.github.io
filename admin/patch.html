@@ -54,7 +54,8 @@ function loadScript(src) { return new Promise((res, rej) => { const el = documen
 /* ---------- the changes ----------
    transport: entries replaced by task key (added if missing)
    group:     集体要办的 items added if missing; done: marks them ticked in checklist/group
-   guideNotes: replaced by title (added if missing) */
+   guideNotes: replaced by title (added if missing)
+   days:      per day (matched by date prefix): drop stops by name, edit stops by name, add stops after a named stop */
 const PATCHES = [
   {
     id: 'vn-bus-2026-11-28', trip: 'vietnam-2026', title: '越南：两段卧铺大巴已订',
@@ -70,6 +71,25 @@ const PATCHES = [
     done: ['bus1231', 'bus0103'],
     guideNotes: [{ title: '12/31 大巴票', text: '已订：05:00 从 Saigon Office（99 Nguyen Cu Trinh）发车，12:00 到芽庄。付款后不能退，提前到上车点。' },
       { title: '1/3 回胡志明', text: '已订大巴：09:54 Cam Hải 路口上车，15:40 到胡志明，赶得上 {m3} 21:45、{m4} 1/4 00:10 的航班。Fusion 早上退房。' }],
+  },
+  {
+    id: 'tpe-dinners-2026-12-18', trip: 'taipei-2026', title: '台北：两顿晚饭已订', icon: 'utensils',
+    days: [
+      { date: '12/24', drop: ['士林夜市'],
+        add: [
+          { after: '圆山西密道导览', loc: { time: '18:30', name: '圆山 → 东门', type: 'transport', desc: '坐饭店接驳车到圆山站，红线直达东门站（约 15 分钟），走 5 分钟到店。' } },
+          { after: '圆山 → 东门', loc: { time: '19:00', name: '星龍鳳（已订）', type: 'food', lat: 25.0302, lng: 121.5296,
+              desc: '日式中华小料理，金华街 223-3 号（永康街旁），电话 02-2341-9777。吧台座位、店面小；网上说只收现金，带够台币。招牌：铁锅麻婆、鱼介拉面、西多士。' } },
+          { after: '星龍鳳（已订）', loc: { time: '晚上', name: '回圆山大饭店', type: 'transport', desc: '东门站坐红线到圆山站，再坐饭店接驳车上山（末班约 23:00，以饭店为准）。' } },
+        ] },
+      { date: '12/25',
+        edit: { '象山步道': { time: '16:00', desc: '看日落（冬天 5 点多），17:30 下山，走过去吃火锅。' },
+                '新北欢乐耶诞城（板桥）': { time: '20:00', desc: '吃完火锅从市政府站坐蓝线直达板桥，约 25 分钟；开放日期以当年公告为准。' } },
+        add: [
+          { after: '象山步道', loc: { time: '18:00', name: '黑武士麻辣火锅（已订）', type: 'food', lat: 25.0361, lng: 121.5670,
+              desc: '信义新光三越 A9 6 楼（松寿路 9 号），电话 02-2345-0355。招牌麻辣锅、芋头排骨锅、川丸子；不卖白饭，点葱花拌面。' } },
+        ] },
+    ],
   },
 ];
 
@@ -92,7 +112,30 @@ let db, auth;
 
 const merge = (list, add, key) => { const out = (list || []).slice(); add.forEach(a => { const i = out.findIndex(x => x[key] === a[key]); i < 0 ? out.push(a) : (out[i] = a); }); return out; };
 
+async function planDays(p) {
+  if (!p.days) return [];
+  const snap = await db.collection(`trips/${p.trip}/days`).get();
+  return p.days.map(spec => {
+    const doc = snap.docs.find(d => String(d.data().date || '').startsWith(spec.date));
+    if (!doc) throw new Error('找不到 ' + spec.date + ' 那天');
+    const before = doc.data().locations || [];
+    let locs = before.filter(l => !(spec.drop || []).includes(l.name)).map(l => (spec.edit || {})[l.name] ? { ...l, ...spec.edit[l.name] } : { ...l });
+    (spec.add || []).forEach(a => {
+      if (locs.some(l => l.name === a.loc.name)) return;          // already added
+      const i = locs.findIndex(l => l.name === a.after);
+      const loc = { id: 'p' + Math.random().toString(36).slice(2, 8), ...a.loc };
+      i < 0 ? locs.push(loc) : locs.splice(i + 1, 0, loc);
+    });
+    const strip = arr => JSON.stringify(arr.map(({ id, ...r }) => r));
+    return { ref: doc.ref, spec, rev: doc.data().rev || 0, locs, changed: strip(locs) !== strip(before) };
+  });
+}
+
 async function plan(p) {
+  if (!p.transport && !p.group && !p.guideNotes && !p.remove && !p.done) {
+    const days = await planDays(p);
+    return { days, info: {}, upd: null, ticks: [], applied: days.every(d => !d.changed) };
+  }
   const ref = db.doc(`trips/${p.trip}/info/static`), gRef = db.doc(`trips/${p.trip}/checklist/group`);
   const [s, g] = await Promise.all([ref.get(), gRef.get()]);
   const info = s.exists ? s.data() : {}, items = (g.exists && g.data().items) || {};
@@ -105,7 +148,8 @@ async function plan(p) {
   const ticks = (p.done || []).filter(k => !(items[k] || {}).done);
   const same = k => JSON.stringify(upd[k]) === JSON.stringify(info[k] || []);
   const applied = ['transport', 'group', 'guideNotes', 'notices'].every(same) && !ticks.length;
-  return { ref, gRef, info, items, upd, ticks, applied };
+  const days = await planDays(p);
+  return { ref, gRef, info, items, upd, ticks, days, applied: applied && days.every(d => !d.changed) };
 }
 
 async function render() {
@@ -113,10 +157,11 @@ async function render() {
   for (const p of PATCHES) {
     const sec = document.createElement('section'); sec.className = 'card'; box.appendChild(sec);
     let pl; try { pl = await plan(p); } catch (e) { sec.innerHTML = `<h2>${esc(p.title)}</h2><p class="sub">读取失败：${esc(e.code || e.message)}</p>`; continue; }
-    sec.innerHTML = `<h2><i data-lucide="bus"></i>${esc(p.title)}</h2>
+    sec.innerHTML = `<h2><i data-lucide="${esc(p.icon || 'bus')}"></i>${esc(p.title)}</h2>
       <p class="sub">旅行 <code>${esc(p.trip)}</code> · ${pl.applied ? '<span class="done">已经写入过了</span>' : '还没写入'}</p>
       ${(p.transport || []).map(t => `<div class="item"><b>${esc(t.title)}</b><span class="muted">${esc(t.when)} · D${t.day}</span><span>${esc(t.note)}</span></div>`).join('')}
       ${(p.guideNotes || []).map(n => `<div class="item"><b>攻略提示 · ${esc(n.title)}</b><span>${esc(n.text)}</span></div>`).join('')}
+      ${(pl.days || []).map(d => `<div class="item"><b>行程 · ${esc(d.spec.date)}（改后）</b>${d.locs.map(l => `<span${(d.spec.add || []).some(a => a.loc.name === l.name) || (d.spec.edit || {})[l.name] ? ' class="done"' : ''}>${esc(l.time || '—')} ${esc(l.name)}</span>`).join('')}${(d.spec.drop || []).length ? `<span class="muted">删掉：${d.spec.drop.map(esc).join('、')}</span>` : ''}</div>`).join('')}
       ${(p.done || []).length ? `<p class="sub">准备清单里勾上：${(p.done).map(esc).join('、')}</p>` : ''}
       ${p.remove ? `<p class="sub">删掉：${[...(p.remove.transport || []).map(k => '交通 ' + k), ...(p.remove.group || []).map(k => '清单 ' + k), ...(p.remove.guideNotes || []).map(t => '提示「' + t + '」'), ...(pl.info.notices || []).filter(n => p.remove.notices && p.remove.notices.test(n.text || '')).map(n => '顶部提示「' + n.text + '」')].map(esc).join('、')}</p>` : ''}
       <div class="row"><button class="btn btn-primary" data-run="${esc(p.id)}" ${pl.applied ? 'disabled' : ''}><i data-lucide="check" class="i18"></i>写入</button></div>`;
@@ -127,7 +172,8 @@ async function render() {
       try {
         const now = await plan(p);   // read again right before writing
         const b = db.batch();
-        b.set(now.ref, { ...now.upd, at: Date.now() }, { merge: true });
+        if (now.upd) b.set(now.ref, { ...now.upd, at: Date.now() }, { merge: true });
+        (now.days || []).filter(d => d.changed).forEach(d => b.update(d.ref, { locations: d.locs, rev: d.rev + 1, at: Date.now(), by: auth.currentUser.uid }));
         if (now.ticks.length) b.set(now.gRef, { items: Object.fromEntries(now.ticks.map(k => [k, { done: true, owner: (now.items[k] || {}).owner || '' }])), at: Date.now() }, { merge: true });
         await b.commit();
         log(`${p.title}：已写入`); render();
